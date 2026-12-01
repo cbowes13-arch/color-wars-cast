@@ -129,3 +129,57 @@ describe("describeUpdate", () => {
     expect(lines.length).toBeGreaterThan(10);
   });
 });
+
+describe("describeUpdate: standoffs", () => {
+  /** Red climbs to 60, blue to 40, then one square flips every turn. */
+  function lockedGame() {
+    const scores: [number, number][] = [];
+    for (let i = 0; i < 60; i++)
+      scores.push([5 + i, 5 + Math.floor(i / 2) + 10]);
+    for (let i = 0; i < 300; i++) scores.push(i % 2 ? [64, 44] : [63, 45]);
+    return fakeGame(scores);
+  }
+
+  it("calls square trading when nothing moves, and says the leader is running out the clock", () => {
+    const game = lockedGame();
+    const update = summarizeSince(game, 150, 210, 4);
+    const text = describeUpdate(update, stateAt(game, 210));
+    expect(text.startsWith(ENERGY_TAGS[update.energy])).toBe(true);
+    expect(text).toMatch(/trading|swapping|changing hands|standoff/i);
+    expect(text).toContain("Ada");
+    expect(text).toContain("Bo");
+    expect(text).not.toMatch(/\bwins?\b|\bwon\b|\bfinal\b|\bbeats?\b/i);
+  });
+
+  it("varies the standoff call from line to line", () => {
+    const game = lockedGame();
+    const texts = [4, 5, 6, 7].map((line) =>
+      describeUpdate(summarizeSince(game, 150, 210, line), stateAt(game, 210)),
+    );
+    for (let i = 1; i < texts.length; i++)
+      expect(opening(texts[i])).not.toBe(opening(texts[i - 1]));
+  });
+
+  it("calls a side stuck trading squares while the other keeps painting", () => {
+    const scores: [number, number][] = [];
+    for (let i = 0; i < 60; i++) scores.push([5 + i, 5 + i]);
+    for (let i = 0; i < 200; i++)
+      scores.push([64 + Math.floor(i / 2), i % 2 ? 64 : 63]);
+    const game = fakeGame(scores);
+    const text = describeUpdate(
+      summarizeSince(game, 180, 240, 4),
+      stateAt(game, 240),
+    );
+    expect(text).toMatch(/Bo (is stuck|has gone nowhere)|going nowhere/);
+    expect(text).toContain("Ada");
+  });
+
+  it("does not call a standoff when there was real action", () => {
+    const game = lockedGame();
+    const text = describeUpdate(
+      summarizeSince(game, 0, 60, 4),
+      stateAt(game, 60),
+    );
+    expect(text).not.toMatch(/standoff|trading one square|stuck/i);
+  });
+});

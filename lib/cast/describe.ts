@@ -153,7 +153,9 @@ function playFacts(update: LiveUpdate, state: LiveState): string[] {
         [
           `${state.red} adds ${gr}, ${state.blue} adds ${gb}: ${gapText}.`,
           `Since the last call, ${state.red} +${gr} and ${state.blue} +${gb}, ${gapText}.`,
-          `${gr >= gb ? state.red : state.blue} outpaces ${gr >= gb ? state.blue : state.red}, ${Math.max(gr, gb)} to ${Math.min(gr, gb)}: ${gapText}.`,
+          gr === gb
+            ? `Step for step: ${state.red} and ${state.blue} both add ${gr}, ${gapText}.`
+            : `${gr > gb ? state.red : state.blue} outpaces ${gr > gb ? state.blue : state.red}, ${Math.max(gr, gb)} to ${Math.min(gr, gb)}: ${gapText}.`,
         ],
         L,
       ),
@@ -230,6 +232,67 @@ function postgame(state: LiveState, line: number): string {
   return `${head} ${how}`;
 }
 
+/** A stretch at least this long (in turns) can be called a standoff. */
+const DEADLOCK_TURNS = 20;
+
+/**
+ * Most games lock up: one square flips back and forth every turn and the
+ * score bounces by one, for hundreds of turns. Two shapes, read from the
+ * counts only (the update has no board):
+ * - square trading: neither side moved more than a square since the last
+ *   update, so the leader is happy to run out the clock;
+ * - stuck: one side has not reached a new high in a while and is flat since
+ *   the last update, while the other side keeps painting.
+ * Returns null when the stretch had real action.
+ */
+function deadlock(update: LiveUpdate, state: LiveState): string | null {
+  if (update.turn - update.fromTurn < DEADLOCK_TURNS) return null;
+  if (update.comeback || update.swing || update.leadChanges.length) return null;
+  const { name } = names(state);
+  const L = update.line;
+  const toGo = Math.max(0, state.lastTurn - state.turn);
+
+  if (state.stalled) {
+    const S = state.stalled.side;
+    const O = other(S);
+    const ahead = update.gained[O];
+    if (Math.abs(update.gained[S]) <= 2 && ahead >= 5)
+      return pick(
+        [
+          `${name(S)} is stuck, grabbing a square and losing it right back, while ${name(O)} keeps painting: ${ahead} more since the last call.`,
+          `${name(S)} has gone nowhere for ${state.stalled.turns} turns, trading the same squares, and ${name(O)} keeps adding ground.`,
+          `Busy but going nowhere: ${name(S)} flips a square, loses it, flips it again. Meanwhile ${name(O)} adds ${ahead} more.`,
+        ],
+        L,
+      );
+  }
+
+  if (Math.abs(update.gained.red) > 1 || Math.abs(update.gained.blue) > 1)
+    return null;
+  const gap = state.score.red - state.score.blue;
+  if (Math.abs(gap) < 3)
+    return pick(
+      [
+        `Dead-even standoff: ${state.red} and ${state.blue} keep swapping the same square, and neither one will open up.`,
+        `Nobody blinks. ${state.red} and ${state.blue} trade one square back and forth, ${toGo} turns to go.`,
+      ],
+      L,
+    );
+  const lead = gap > 0 ? "red" : "blue";
+  const A = name(lead);
+  const T = name(other(lead));
+  const lock = state.stalled ? `${state.stalled.turns} turns` : "a while";
+  return pick(
+    [
+      `${A} and ${T} are just trading one square back and forth. ${A} is up ${Math.abs(gap)} and looks happy to run out the clock, ${toGo} turns to go.`,
+      `Nothing moves: the same square keeps changing hands between ${A} and ${T}, and the gap stays at ${Math.abs(gap)}.`,
+      `${T} needs something new, but it is stuck swapping a square with ${A}. ${A} sits on a ${Math.abs(gap)}-square lead with ${toGo} turns left.`,
+      `A standoff for ${lock} now: ${A} and ${T} trade the same ground, and every turn that ticks by helps ${A}.`,
+    ],
+    L,
+  );
+}
+
 /**
  * One short update about `update`, in plain English, starting with its
  * energy tag. Uses only `update` and `state` (what has happened so far).
@@ -267,7 +330,8 @@ export function describeUpdate(update: LiveUpdate, state: LiveState): string {
       facts = [postgame(state, L)];
       break;
     default: {
-      const found = playFacts(update, state).slice(0, 2);
+      const stuck = deadlock(update, state);
+      const found = stuck ? [stuck] : playFacts(update, state).slice(0, 2);
       facts = found.length ? found : [story(state, L)];
     }
   }
